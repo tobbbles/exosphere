@@ -231,6 +231,37 @@ defmodule Exosphere.ATProto.Firehose.FrameTest do
   end
 
   describe "encode_message/2" do
+    test "round-trips through decode/1" do
+      payload = %{"seq" => 42, "did" => "did:plc:abc", "handle" => "alice.test"}
+
+      assert {:ok, frame} = Frame.encode_message("#identity", payload)
+      assert {:ok, %{op: 1, t: "#identity"}, ^payload} = Frame.decode(frame)
+    end
+
+    test "the frame is exactly two concatenated CBOR objects" do
+      {:ok, frame} = Frame.encode_message("#info", %{"name" => "OutdatedCursor"})
+
+      # Self-delimiting, so the header decode hands back the payload's bytes,
+      # and `raw/1` asserts nothing is left after the payload.
+      assert raw(frame) == {%{"op" => 1, "t" => "#info"}, %{"name" => "OutdatedCursor"}}
+    end
+
+    test "carries bytes fields as CBOR byte strings" do
+      # A text string here would corrupt every `blocks` field on the firehose.
+      blocks = %CBOR.Tag{tag: :bytes, value: <<1, 2, 3>>}
+
+      {:ok, frame} = Frame.encode_message("#commit", %{"blocks" => blocks})
+      assert {_header, %{"blocks" => ^blocks}} = raw(frame)
+      assert {:ok, _header, %{"blocks" => <<1, 2, 3>>}} = Frame.decode(frame)
+    end
+
+    test "refuses a frame past the 5MB limit" do
+      payload = %{"blocks" => %CBOR.Tag{tag: :bytes, value: :binary.copy(<<0>>, 5_000_001)}}
+
+      assert {:error, {:frame_too_large, size}} = Frame.encode_message("#commit", payload)
+      assert size > Frame.max_frame_bytes()
+    end
+
     test "rejects a type that is not a #fragment" do
       assert {:error, :invalid_type} = Frame.encode_message("labels", %{})
       assert {:error, :invalid_type} = Frame.encode_message("#", %{})
@@ -245,6 +276,18 @@ defmodule Exosphere.ATProto.Firehose.FrameTest do
       through_consumer(frame)
 
       assert_received {:event, %{"x" => 1, type: "#future"}}
+    end
+  end
+
+  describe "encode/2" do
+    test "rejects a header it cannot make sense of" do
+      assert {:error, {:invalid_header, _}} = Frame.encode(%{t: "#commit"}, %{})
+      assert {:error, {:invalid_header, _}} = Frame.encode(%{op: 1}, %{})
+    end
+
+    test "passes a pre-built string-keyed header through" do
+      assert {:ok, frame} = Frame.encode(%{"op" => 1, "t" => "#custom"}, %{"a" => 1})
+      assert {:ok, %{op: 1, t: "#custom"}, %{"a" => 1}} = Frame.decode(frame)
     end
   end
 end
