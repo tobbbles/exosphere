@@ -87,12 +87,12 @@ defmodule Exosphere.OAuth.Session do
   An XRPC procedure (POST) through the session's DPoP-bound client, with the
   same refresh handling as `query/3`.
 
-  Pass `nil` as `body` for a procedure with no `input`; see
+  Omit `body` for a procedure with no `input`: nothing is sent. See
   `Exosphere.ATProto.XRPC.Client.procedure/4`.
   """
   @spec procedure(server(), String.t(), XRPCClient.procedure_body()) ::
           {:ok, map()} | {:error, term()}
-  def procedure(server, nsid, body \\ %{}),
+  def procedure(server, nsid, body \\ nil),
     do: GenServer.call(server, {:xrpc, :procedure, nsid, body})
 
   @doc """
