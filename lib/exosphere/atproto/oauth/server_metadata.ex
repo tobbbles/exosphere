@@ -106,21 +106,25 @@ defmodule Exosphere.ATProto.OAuth.ServerMetadata do
   # Resources of the atproto permission scope syntax
   # (https://atproto.com/specs/permission). A scope naming one of these is
   # parameterised (`repo:pub.example.post?action=create`), so no server can list
-  # it in `scopes_supported`.
-  @granular_resources ~w(repo rpc blob account identity include)
+  # it in `scopes_supported`. `space` is the permissioned-data (Spaces) one.
+  @granular_resources ~w(repo rpc blob account identity include space)
 
   @doc """
-  The scopes to request, given the client's desired scopes.
+  The client's desired scopes, less the static ones the server does not list.
+
+  Do not use this to decide what to request.
+  `Exosphere.ATProto.OAuth.Flow.authorize_url/3` no longer calls it and sends
+  the requested scope as given: a server that does not support a scope rejects
+  the pushed authorization request with `invalid_scope`, which the caller can
+  handle, where filtering drops the scope silently.
 
   Static scopes (`atproto`, `transition:*`, anything else) are kept only if the
-  server lists them in `scopes_supported`.
-
-  Granular permission scopes (`repo:…`, `rpc:…`, `blob:…`, `account:…`,
-  `identity:…`, `include:…`) take parameters, so servers never list them. They
-  are kept whenever the server lists `atproto`. If the server does not actually
-  support one, it rejects the pushed authorization request with
-  `invalid_scope`, and the caller can retry with a narrower set.
+  server lists them in `scopes_supported`. Granular permission scopes
+  (`repo:…`, `rpc:…`, `blob:…`, `account:…`, `identity:…`, `include:…`,
+  `space:…`) take parameters, so servers never list them; they are kept
+  whenever the server lists `atproto`.
   """
+  @deprecated "atproto granular scopes are not enumerated in scopes_supported; request scopes as-is"
   @spec supported_scopes(t(), [String.t()]) :: [String.t()]
   def supported_scopes(%__MODULE__{scopes_supported: supported}, desired)
       when is_list(desired) do

@@ -148,14 +148,15 @@ defmodule Exosphere.ATProto.OAuth.ServerMetadataTest do
              ServerMetadata.fetch_authorization_server(@origin, http: two)
   end
 
-  test "supported_scopes/2 intersects with server support" do
+  # Called through apply/3 so the deprecation warning stays out of the test
+  # build; the behaviour is kept for existing callers.
+  defp supported_scopes(metadata, desired),
+    do: apply(ServerMetadata, :supported_scopes, [metadata, desired])
+
+  test "supported_scopes/2 (deprecated) still filters static scopes by server support" do
     {:ok, metadata} = ServerMetadata.validate(valid_metadata(), @origin)
 
-    assert ServerMetadata.supported_scopes(metadata, [
-             "atproto",
-             "transition:chat.bsky",
-             "made.up"
-           ]) ==
+    assert supported_scopes(metadata, ["atproto", "transition:chat.bsky", "made.up"]) ==
              ["atproto"]
   end
 
@@ -167,20 +168,20 @@ defmodule Exosphere.ATProto.OAuth.ServerMetadataTest do
       "rpc:pub.example.getFeed?aud=*",
       "blob:image/*",
       "account:email?action=read",
-      "identity:handle"
+      "identity:handle",
+      "space:pub.example.group?authority=*&collection=*"
     ]
 
     test "keeps them although no server can list them" do
       {:ok, metadata} = ServerMetadata.validate(valid_metadata(), @origin)
 
-      assert ServerMetadata.supported_scopes(metadata, ["atproto" | @granular]) ==
-               ["atproto" | @granular]
+      assert supported_scopes(metadata, ["atproto" | @granular]) == ["atproto" | @granular]
     end
 
     test "still filters static scopes the server does not list" do
       {:ok, metadata} = ServerMetadata.validate(valid_metadata(), @origin)
 
-      assert ServerMetadata.supported_scopes(metadata, [
+      assert supported_scopes(metadata, [
                "atproto",
                "repo:pub.example.post",
                "transition:chat.bsky",
@@ -192,7 +193,7 @@ defmodule Exosphere.ATProto.OAuth.ServerMetadataTest do
       {:ok, metadata} = ServerMetadata.validate(valid_metadata(), @origin)
       metadata = %{metadata | scopes_supported: ["openid"]}
 
-      assert ServerMetadata.supported_scopes(metadata, ["atproto" | @granular]) == []
+      assert supported_scopes(metadata, ["atproto" | @granular]) == []
     end
   end
 
