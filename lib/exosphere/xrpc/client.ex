@@ -32,12 +32,12 @@ defmodule Exosphere.XRPC.Client do
   @doc """
   Make an XRPC procedure (HTTP POST).
 
-  Pass `nil` as `body` for a procedure with no `input`; see
+  Omit `body` for a procedure with no `input`: nothing is sent. See
   `Exosphere.ATProto.XRPC.Client.procedure/4`.
   """
   @spec procedure(t(), String.t(), ATClient.procedure_body()) ::
           {:ok, HTTP.json_term()} | {:error, ATClient.error()}
-  defdelegate procedure(client, nsid, body \\ %{}), to: ATClient
+  defdelegate procedure(client, nsid, body \\ nil), to: ATClient
 
   @doc """
   Upload a blob to the PDS.

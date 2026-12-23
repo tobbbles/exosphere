@@ -122,13 +122,16 @@ defmodule Exosphere.ATProto.XRPC.ClientTest do
   end
 
   describe "procedure/4 body" do
-    test "defaults to an empty JSON object" do
-      client = Client.new("https://example.com", http: FakeHTTP)
+    test "defaults to no body, in the public wrapper too" do
+      for module <- [Client, Exosphere.XRPC.Client] do
+        client = module.new("https://example.com", http: FakeHTTP)
 
-      assert {:ok, _} = Client.procedure(client, "com.atproto.server.activateAccount")
+        assert {:ok, _} = module.procedure(client, "com.atproto.server.activateAccount")
 
-      assert_received {:http, :post, _url, opts}
-      assert Keyword.fetch!(opts, :json) == %{}
+        assert_received {:http, :post, _url, opts}
+        refute Keyword.has_key?(opts, :json)
+        refute Keyword.has_key?(opts, :body)
+      end
     end
 
     test "an empty keyword list or map is still sent as an empty JSON object" do
@@ -188,7 +191,7 @@ defmodule Exosphere.ATProto.XRPC.ClientTest do
       assert head =~ ~r/^authorization: Bearer t0k\r?$/im
     end
 
-    test "the default empty object is what the PDS rejects" do
+    test "an explicit empty object is what the PDS rejects" do
       {port, server} = start_no_input_pds()
       client = Client.new("http://127.0.0.1:#{port}", timeout: 5_000)
 
@@ -197,7 +200,8 @@ defmodule Exosphere.ATProto.XRPC.ClientTest do
                 status: 400,
                 error: "InvalidRequest",
                 message: "A request body was provided when none was expected"
-              }} = Client.procedure(client, "com.atproto.identity.requestPlcOperationSignature")
+              }} =
+               Client.procedure(client, "com.atproto.identity.requestPlcOperationSignature", %{})
 
       assert {head, "{}"} = captured_request(server)
       assert head =~ ~r{^content-type: application/json\r?$}im

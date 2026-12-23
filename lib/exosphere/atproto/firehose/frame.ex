@@ -9,13 +9,20 @@ defmodule Exosphere.ATProto.Firehose.Frame do
 
   A regular message has header `%{"op" => 1, "t" => "#labels"}`, where `t` is
   the fragment of the lexicon message def. An error has header
-  `%{"op" => -1}` and payload `%{"error" => name, "message" => optional}`.
+  `%{"op" => -1}` and payload `%{"error" => name, "message" => optional}`. A
+  consumer that does not recognise an `op` or a `t` must ignore that frame
+  rather than drop the connection; a frame that will not decode at all must
+  drop it.
 
   `decode/1` is the client side, used by `Exosphere.ATProto.Firehose.Consumer`.
   The `encode_*` functions are the server side: they build the frames an app
   sends when it *serves* a subscription. The WebSocket transport stays in the
   app. Output goes through `Exosphere.ATProto.CBOR`, so it is canonical
-  DAG-CBOR (map keys in length-first order, no floats).
+  DAG-CBOR (map keys in length-first order, no floats), and a frame past the
+  spec's 5 MB limit is refused with `{:error, {:frame_too_large, bytes}}`.
+
+  To serve `com.atproto.sync.subscribeRepos`, use
+  `Exosphere.ATProto.Firehose.Emitter`, which builds the payloads as well.
 
   ## Serving `com.atproto.label.subscribeLabels`
 
@@ -108,8 +115,17 @@ defmodule Exosphere.ATProto.Firehose.Frame do
            | :invalid_error_name
            | :invalid_seq
            | {:invalid_label, non_neg_integer(), :invalid_sig | :not_a_map}
-           | :floats_not_allowed
-           | Exception.t()}
+           | {:invalid_header, map()}
+           | {:frame_too_large, pos_integer()}}
+          | DagCBOR.encode_error()
+
+  @op_message 1
+  @op_error -1
+
+  # A firehose frame may not exceed 5 MB as a websocket frame. Enforced here so
+  # a producer fails loudly at the boundary rather than having relays drop the
+  # connection.
+  @max_frame_bytes 5_000_000
 
   @doc """
   Decode a binary WebSocket frame into `{header, payload}`.
@@ -139,7 +155,7 @@ defmodule Exosphere.ATProto.Firehose.Frame do
   """
   @spec encode_message(String.t(), map()) :: {:ok, binary()} | encode_error()
   def encode_message("#" <> name = type, payload) when name != "" and is_map(payload) do
-    encode_frame(%{"op" => 1, "t" => type}, payload)
+    encode(%{op: @op_message, t: type}, payload)
   end
 
   def encode_message(type, payload) when is_binary(type) and is_map(payload),
@@ -163,7 +179,7 @@ defmodule Exosphere.ATProto.Firehose.Frame do
     if String.contains?(error, ["#", "."]) do
       {:error, :invalid_error_name}
     else
-      encode_frame(%{"op" => -1}, compact(%{"error" => error, "message" => message}))
+      encode(%{op: @op_error}, compact(%{"error" => error, "message" => message}))
     end
   end
 
@@ -207,12 +223,43 @@ defmodule Exosphere.ATProto.Firehose.Frame do
 
   def encode_info(_name, _message), do: {:error, :invalid_payload}
 
-  defp encode_frame(header, payload) do
-    with {:ok, header_bin} <- DagCBOR.encode(header),
-         {:ok, payload_bin} <- DagCBOR.encode(payload) do
-      {:ok, header_bin <> payload_bin}
+  @doc """
+  Encode an arbitrary `{header, payload}` frame.
+
+  The two objects are concatenated with no separator or length prefix; the
+  decoder tells them apart because DAG-CBOR is self-delimiting.
+  """
+  @spec encode(header() | map(), map()) :: {:ok, binary()} | encode_error()
+  def encode(header, payload) when is_map(header) and is_map(payload) do
+    with {:ok, header_map} <- header_map(header),
+         {:ok, header_bytes} <- DagCBOR.encode(header_map),
+         {:ok, payload_bytes} <- DagCBOR.encode(payload) do
+      frame = header_bytes <> payload_bytes
+
+      if byte_size(frame) > @max_frame_bytes do
+        {:error, {:frame_too_large, byte_size(frame)}}
+      else
+        {:ok, frame}
+      end
     end
   end
+
+  @doc """
+  The spec's hard frame size limit, in bytes.
+  """
+  @spec max_frame_bytes() :: pos_integer()
+  def max_frame_bytes, do: @max_frame_bytes
+
+  # `t` is required for a message and absent for an error — the decoder keys off
+  # `op`, so an error frame carrying a `t` would be malformed.
+  defp header_map(%{op: @op_error}), do: {:ok, %{"op" => @op_error}}
+
+  defp header_map(%{op: op, t: t}) when is_integer(op) and is_binary(t),
+    do: {:ok, %{"op" => op, "t" => t}}
+
+  defp header_map(%{"op" => _} = header), do: {:ok, header}
+
+  defp header_map(header), do: {:error, {:invalid_header, header}}
 
   defp labels_to_cbor(labels) do
     labels

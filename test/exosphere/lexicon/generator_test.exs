@@ -163,15 +163,31 @@ defmodule Exosphere.Lexicon.GeneratorTest do
     }
   }
 
+  @input_procedure %{
+    "lexicon" => 1,
+    "id" => "app.bsky.nobodytest.say",
+    "defs" => %{
+      "main" => %{
+        "type" => "procedure",
+        "input" => %{
+          "encoding" => "application/json",
+          "schema" => %{"type" => "object", "properties" => %{}}
+        }
+      }
+    }
+  }
+
   test "procedures with no lexicon input send a nil body and take no body argument" do
     {:ok, corpus} = Parser.parse_dir("priv/lexicons")
     {:ok, ping} = Parser.parse(@no_input_procedure)
     {:ok, ping_with} = Parser.parse(@no_input_procedure_with_params)
+    {:ok, say} = Parser.parse(@input_procedure)
 
     lexicons =
       corpus
       |> Map.put("app.bsky.nobodytest.ping", ping)
       |> Map.put("app.bsky.nobodytest.pingWith", ping_with)
+      |> Map.put("app.bsky.nobodytest.say", say)
 
     assert %{code: code} =
              lexicons
@@ -182,6 +198,9 @@ defmodule Exosphere.Lexicon.GeneratorTest do
     assert code =~ ~s|Client.procedure("app.bsky.nobodytest.ping", nil)|
     assert code =~ "def ping_with(client, params \\\\ []) do"
     assert code =~ ~r/Client\.procedure\(\s*"app\.bsky\.nobodytest\.pingWith",\s*nil,/
+
+    # With an input, the default stays an empty JSON object.
+    assert code =~ "def say(client, body \\\\ %{})"
   end
 
   test "default base and seeds are unchanged (no opts)" do

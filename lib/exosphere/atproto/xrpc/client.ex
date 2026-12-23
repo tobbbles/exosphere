@@ -125,13 +125,16 @@ defmodule Exosphere.ATProto.XRPC.Client do
   Procedures are for mutations and may not be idempotent.
 
   `body` is the JSON input: a map, or a keyword list (converted to a map).
-  It defaults to `%{}`, which is sent as `{}`.
+  An explicit map, `%{}` included, is always sent as a JSON body: an empty
+  object is a legitimate input for a procedure whose schema has no required
+  fields.
 
-  Pass `nil` for a procedure whose lexicon declares no `input`. The request
-  then goes out with no body and no `content-type` header. The reference
-  PDS rejects any body for such procedures, `{}` included, with
-  `400 InvalidRequest` ("A request body was provided when none was
-  expected"). Examples are `com.atproto.identity.requestPlcOperationSignature`,
+  Omit `body` (or pass `nil`) for a procedure whose lexicon declares no
+  `input`. The request then goes out with no body and no `content-type`
+  header. The reference PDS rejects any body for such procedures, `{}`
+  included, with `400 InvalidRequest` ("A request body was provided when none
+  was expected"). Examples are
+  `com.atproto.identity.requestPlcOperationSignature`,
   `com.atproto.server.requestEmailConfirmation` and
   `com.atproto.server.deleteSession`.
 
@@ -148,13 +151,12 @@ defmodule Exosphere.ATProto.XRPC.Client do
       {:ok, _} =
         Exosphere.ATProto.XRPC.Client.procedure(
           client,
-          "com.atproto.identity.requestPlcOperationSignature",
-          nil
+          "com.atproto.identity.requestPlcOperationSignature"
         )
   """
   @spec procedure(t(), String.t(), procedure_body(), query_params()) ::
           {:ok, HTTP.json_term()} | {:error, error()}
-  def procedure(%__MODULE__{} = client, nsid, body \\ %{}, params \\ []) do
+  def procedure(%__MODULE__{} = client, nsid, body \\ nil, params \\ []) do
     client
     |> execute(:post, build_url(client, nsid, params), body_opts(body))
     |> map_response()

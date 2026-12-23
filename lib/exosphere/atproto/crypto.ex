@@ -142,8 +142,7 @@ defmodule Exosphere.ATProto.Crypto do
 
     case ExSecp256k1.sign_compact(hash, private_key) do
       {:ok, {signature, _recovery_id}} ->
-        # Ensure low-S form
-        {:ok, ensure_low_s_secp256k1(signature)}
+        {:ok, to_low_s(signature, :secp256k1)}
 
       {:error, _} = error ->
         error
@@ -156,7 +155,7 @@ defmodule Exosphere.ATProto.Crypto do
     signature_der = :crypto.sign(:ecdsa, :sha256, {:digest, hash}, [private_key, :secp256r1])
     # Convert from DER to raw (r, s) format
     raw_sig = der_to_raw_signature(signature_der)
-    {:ok, ensure_low_s_p256(raw_sig)}
+    {:ok, to_low_s(raw_sig, :p256)}
   end
 
   @doc """
@@ -175,16 +174,34 @@ defmodule Exosphere.ATProto.Crypto do
       {:error, :invalid_signature}
   """
   @spec verify(binary(), signature(), binary(), curve()) :: :ok | {:error, :invalid_signature}
-  def verify(data, signature, public_key, curve)
-      when byte_size(signature) == 64 and curve in [:secp256k1, :p256] do
-    if low_s?(signature, curve) do
-      do_verify(data, signature, public_key, curve)
+  def verify(data, signature, public_key, curve),
+    do: verify(data, signature, public_key, curve, [])
+
+  @doc """
+  Verify an ECDSA-SHA256 signature, with options.
+
+  - `allow_high_s: true` — accept a high-S signature too. Only for formats
+    that say so explicitly: the HTTP message signatures that bind a space
+    credential (proposal 0016, "Credential key binding") require verifiers to
+    accept both low-S and high-S. atproto commit and token signatures stay
+    low-S only (`verify/4`).
+  """
+  @spec verify(binary(), signature(), binary(), curve(), keyword()) ::
+          :ok | {:error, :invalid_signature}
+  def verify(data, signature, public_key, curve, opts)
+      when byte_size(signature) == 64 and curve in [:secp256k1, :p256] and is_list(opts) do
+    if Keyword.get(opts, :allow_high_s, false) or low_s?(signature, curve) do
+      try do
+        do_verify(data, signature, public_key, curve)
+      rescue
+        _ -> {:error, :invalid_signature}
+      end
     else
       {:error, :invalid_signature}
     end
   end
 
-  def verify(_, _, _, _), do: {:error, :invalid_signature}
+  def verify(_, _, _, _, _), do: {:error, :invalid_signature}
 
   defp do_verify(data, signature, public_key, :secp256k1) do
     hash = :crypto.hash(:sha256, data)
@@ -324,6 +341,39 @@ defmodule Exosphere.ATProto.Crypto do
     end
   end
 
+  @doc """
+  HKDF-Extract with SHA-256 (RFC 5869 §2.2): `PRK = HMAC-SHA256(salt, ikm)`.
+
+  An empty `salt` stands for 32 zero bytes, as the RFC specifies (HMAC pads
+  its key with zeros, so the two give the same PRK). Extract and expand are
+  separate steps, rather than one `hkdf/4`, because HPKE (RFC 9180) labels
+  each one differently — see `Exosphere.ATProto.Crypto.HPKE`. This mirrors
+  `hkdfExtractSha256` in `@atproto/crypto`.
+  """
+  @spec hkdf_extract_sha256(binary(), binary()) :: <<_::256>>
+  def hkdf_extract_sha256(salt, ikm) when is_binary(salt) and is_binary(ikm) do
+    salt = if salt == "", do: <<0::256>>, else: salt
+    :crypto.mac(:hmac, :sha256, salt, ikm)
+  end
+
+  @doc """
+  HKDF-Expand with SHA-256 (RFC 5869 §2.3): `length` bytes of output keying
+  material from a pseudorandom key and `info`. `length` is at most
+  `255 * 32`. Mirrors `hkdfExpandSha256` in `@atproto/crypto`.
+  """
+  @spec hkdf_expand_sha256(binary(), binary(), pos_integer()) :: binary()
+  def hkdf_expand_sha256(prk, info, length)
+      when is_binary(prk) and is_binary(info) and is_integer(length) and length > 0 and
+             length <= 255 * 32 do
+    {okm, _} =
+      Enum.reduce(1..ceil(length / 32)//1, {"", ""}, fn i, {acc, prev} ->
+        block = :crypto.mac(:hmac, :sha256, prk, prev <> info <> <<i>>)
+        {acc <> block, block}
+      end)
+
+    binary_part(okm, 0, length)
+  end
+
   # Helper functions
 
   defp compress_secp256k1_public_key(<<0x04, x::binary-32, y::binary-32>>) do
@@ -393,44 +443,53 @@ defmodule Exosphere.ATProto.Crypto do
   # P-256 order / 2
   @p256_half_order 0x7FFFFFFF800000007FFFFFFFFFFFFFFFDE737D56D38BCF4279DCE5617E3192A8
 
-  # Whether a raw (r, s) signature is in canonical "low-S" form for the curve.
-  # atproto requires low-S; high-S signatures are malleable and must be rejected.
-  defp low_s?(<<_r::binary-32, s::binary-32>>, :secp256k1),
-    do: :binary.decode_unsigned(s) <= @secp256k1_half_order
-
-  defp low_s?(<<_r::binary-32, s::binary-32>>, :p256),
-    do: :binary.decode_unsigned(s) <= @p256_half_order
-
   # secp256k1 curve order
   @secp256k1_order 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
   # P-256 curve order
   @p256_order 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
 
-  # Ensure "low-S" form for secp256k1 (BIP-62)
-  defp ensure_low_s_secp256k1(<<r::binary-32, s::binary-32>>) do
-    s_int = :binary.decode_unsigned(s)
+  @doc """
+  Whether a raw 64-byte `r || s` signature is in canonical "low-S" form for
+  `curve` (S at most half the group order).
 
-    if s_int > @secp256k1_half_order do
-      new_s = @secp256k1_order - s_int
-      new_s_bytes = :binary.encode_unsigned(new_s) |> pad_to_32()
-      <<r::binary, new_s_bytes::binary>>
+  atproto requires low-S on both curves; the upper-half twin of a signature
+  is malleable and strict verifiers (`verify/4`, `@atproto/crypto`) refuse
+  it. Anything that is not a 64-byte signature is not low-S.
+  """
+  @spec low_s?(signature(), curve()) :: boolean()
+  def low_s?(<<_r::binary-32, s::binary-32>>, :secp256k1),
+    do: :binary.decode_unsigned(s) <= @secp256k1_half_order
+
+  def low_s?(<<_r::binary-32, s::binary-32>>, :p256),
+    do: :binary.decode_unsigned(s) <= @p256_half_order
+
+  def low_s?(_signature, _curve), do: false
+
+  @doc """
+  Fold a raw 64-byte `r || s` signature into canonical "low-S" form for
+  `curve` (BIP-62 for secp256k1; the same rule on P-256).
+
+  `(r, n - s)` is the same ECDSA signature over the same input, so this
+  never changes what verifies — only which of the two encodings is sent.
+  A signature already low-S is returned unchanged; so is anything that is
+  not a 64-byte signature. `sign/3` and `OAuth.JWS.sign/3` call it, so
+  callers only need it for signatures produced elsewhere.
+  """
+  @spec to_low_s(signature(), curve()) :: signature()
+  def to_low_s(<<r::binary-32, s::binary-32>> = signature, curve)
+      when curve in [:secp256k1, :p256] do
+    if low_s?(signature, curve) do
+      signature
     else
-      <<r::binary, s::binary>>
+      high = :binary.decode_unsigned(s)
+      <<r::binary, pad_to_32(:binary.encode_unsigned(order(curve) - high))::binary>>
     end
   end
 
-  # Ensure "low-S" form for P-256
-  defp ensure_low_s_p256(<<r::binary-32, s::binary-32>>) do
-    s_int = :binary.decode_unsigned(s)
+  def to_low_s(signature, _curve), do: signature
 
-    if s_int > @p256_half_order do
-      new_s = @p256_order - s_int
-      new_s_bytes = :binary.encode_unsigned(new_s) |> pad_to_32()
-      <<r::binary, new_s_bytes::binary>>
-    else
-      <<r::binary, s::binary>>
-    end
-  end
+  defp order(:secp256k1), do: @secp256k1_order
+  defp order(:p256), do: @p256_order
 
   # Convert DER signature to raw (r, s) format
   defp der_to_raw_signature(
