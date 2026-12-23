@@ -1,7 +1,7 @@
 # Spaces: permissioned data in atproto
 
 Exosphere ships client support for [atproto Spaces][proposal] (proposal 0016,
-at the November 12 alpha — the surface the Spaces public beta launches on):
+with beta addressing and otherwise based on the November 12 alpha):
 permissioned data — a **space** is an authorisation and sync boundary
 identified by `(authority DID, space type, skey)`. Members keep their records
 in per-user *space repos* on their own repo hosts; the space authority issues
@@ -20,9 +20,23 @@ The moving parts, and where exosphere draws the client/host line:
 | PDS | mints delegation tokens, administers spaces (baseline policies), accepts space writes | full client support |
 | Syncer / reader | an app presenting a space | the main exosphere use case |
 
+## Migrating alpha space references
+
+Public records keep their `at://` URIs. The protocol parser rejects the old
+`at://{authority}/space/{spaceType}/{skey}` spelling. For offline conversion
+of stored references and record URIs, call `AtUri.parse_legacy_space/1` and
+render successful results with `AtUri.to_string/1`. Validate the expected
+shape before writing. Stop on invalid data or collisions, and migrate related
+keys together while writes are paused.
+
+Refresh delegation tokens and credentials. Their signed subjects must match
+the beta reference exactly. Re-export STAR archives and regenerate MACs.
+Never rewrite signed payloads or content-addressed record bytes in place.
+OAuth space grants continue to match the authority, type and key separately.
+
 ## The moving parts
 
-- **Space AT-URIs** (`AtUri`): `at://{authority}/space/{spaceType}/{skey}[/{authorDid}/{collection}/{rkey}]`
+- **Space AT-URIs** (`AtUri`): `at:space/{authority}/{spaceType}/{skey}[/{authorDid}/{collection}/{rkey}]`
   — a tagged variant on the ordinary grammar; `space?/1` tells them apart, and the
   two can never be confused (`space` is not a valid NSID).
 - **Identity** (`Identity.Document`): the space host is the authority's

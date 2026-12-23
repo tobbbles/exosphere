@@ -55,4 +55,10 @@ defmodule Exosphere.Test.Interop do
     |> File.read!()
     |> Jason.decode!()
   end
+
+  # Only for unsigned alpha corpus inputs. Keep original bytes for rejection tests.
+  def beta_uri(alpha) do
+    {:ok, uri} = Exosphere.ATProto.AtUri.parse_legacy_space(alpha)
+    Exosphere.ATProto.AtUri.to_string(uri)
+  end
 end

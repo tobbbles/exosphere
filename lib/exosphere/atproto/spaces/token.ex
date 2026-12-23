@@ -142,7 +142,8 @@ defmodule Exosphere.ATProto.Spaces.Token do
          :ok <- check_key_id(opts, spec.require_cnf),
          :ok <- check_lifetime_opt(class, Map.get(opts, :expires_in, spec.expires_in)),
          :ok <- require_opt(opts, :iss, true, :missing_iss),
-         :ok <- require_opt(opts, :sub, true, :missing_sub) do
+         :ok <- require_opt(opts, :sub, true, :missing_sub),
+         :ok <- space_subject(class, opts.sub) do
       iat = Map.get(opts, :iat) || System.system_time(:second)
       expires_in = Map.get(opts, :expires_in, spec.expires_in)
 
@@ -219,6 +220,7 @@ defmodule Exosphere.ATProto.Spaces.Token do
          :ok <- check_exp(payload, now),
          :ok <- check_iat(class, payload, now),
          :ok <- check_aud(payload, Keyword.get(opts, :aud)),
+         :ok <- space_subject(class, payload["sub"]),
          :ok <- check_sub(payload, Keyword.get(opts, :sub)),
          {:ok, key} <- fetch_key(get_key, payload["iss"], header["kid"], false),
          :ok <- maybe_signature(jwt, payload["iss"], header["kid"], key, get_key) do
@@ -268,6 +270,12 @@ defmodule Exosphere.ATProto.Spaces.Token do
 
   defp check_aud(_, nil), do: :ok
   defp check_aud(_, _), do: {:error, :bad_audience}
+
+  defp space_subject(:client_attestation, _), do: :ok
+
+  defp space_subject(_, sub) do
+    if Exosphere.ATProto.Spaces.XRPC.space_ref?(sub), do: :ok, else: {:error, :bad_subject}
+  end
 
   defp check_sub(%{"sub" => sub}, nil) when is_binary(sub), do: :ok
   defp check_sub(%{"sub" => sub}, expected) when sub == expected, do: :ok

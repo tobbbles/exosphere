@@ -85,6 +85,8 @@ defmodule Exosphere.ATProto.Spaces.SpaceMeta do
           optional(:writers) => [writer() | export_writer()]
         }) :: binary()
   def encode(%{space: space, policy: %{} = policy} = archive) do
+    Exosphere.ATProto.Spaces.XRPC.validate_space_ref!(space)
+
     state =
       archive
       |> Map.get(:policy_state, [])
@@ -134,7 +136,11 @@ defmodule Exosphere.ATProto.Spaces.SpaceMeta do
 
   defp check_meta(%{"$type" => @star_type, "ver" => @version, "space" => space} = meta)
        when is_binary(space) and map_size(meta) == 3,
-       do: {:ok, space}
+       do:
+         if(Exosphere.ATProto.Spaces.XRPC.space_ref?(space),
+           do: {:ok, space},
+           else: {:error, :invalid_space_meta}
+         )
 
   defp check_meta(%{"$type" => @star_type}), do: {:error, :invalid_space_meta}
   defp check_meta(_), do: {:error, :wrong_star_type}

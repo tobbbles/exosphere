@@ -48,21 +48,25 @@ defmodule Exosphere.ATProto.Spaces.XRPC do
   @spec query(String.t(), String.t(), map(), keyword(), keyword()) ::
           {:ok, map()} | {:error, term()}
   def query(host, nsid, params, auth, opts) do
-    url = url(host, nsid) <> "?" <> URI.encode_query(compact(params))
+    with :ok <- validate_params(params) do
+      url = url(host, nsid) <> "?" <> URI.encode_query(compact(params))
 
-    nsid
-    |> request(:get, url, HTTP.take_request_opts(opts), auth, opts)
-    |> classify()
+      nsid
+      |> request(:get, url, HTTP.take_request_opts(opts), auth, opts)
+      |> classify()
+    end
   end
 
   @spec procedure(String.t(), String.t(), map(), keyword(), keyword()) ::
           {:ok, map()} | {:error, term()}
   def procedure(host, nsid, body, auth, opts) do
-    request_opts = Keyword.put(HTTP.take_request_opts(opts), :json, compact(body))
+    with :ok <- validate_params(body) do
+      request_opts = Keyword.put(HTTP.take_request_opts(opts), :json, compact(body))
 
-    nsid
-    |> request(:post, url(host, nsid), request_opts, auth, opts)
-    |> classify()
+      nsid
+      |> request(:post, url(host, nsid), request_opts, auth, opts)
+      |> classify()
+    end
   end
 
   @doc false
@@ -88,11 +92,13 @@ defmodule Exosphere.ATProto.Spaces.XRPC do
   @spec query_bytes(String.t(), String.t(), map(), keyword(), keyword()) ::
           {:ok, binary()} | {:error, term()}
   def query_bytes(host, nsid, params, auth, opts) do
-    url = url(host, nsid) <> "?" <> URI.encode_query(compact(params))
+    with :ok <- validate_params(params) do
+      url = url(host, nsid) <> "?" <> URI.encode_query(compact(params))
 
-    case request(nsid, :get, url, HTTP.take_request_opts(opts), auth, opts) do
-      {:ok, %{status: 200, body: body}} when is_binary(body) -> {:ok, body}
-      other -> classify(other)
+      case request(nsid, :get, url, HTTP.take_request_opts(opts), auth, opts) do
+        {:ok, %{status: 200, body: body}} when is_binary(body) -> {:ok, body}
+        other -> classify(other)
+      end
     end
   end
 
@@ -165,8 +171,19 @@ defmodule Exosphere.ATProto.Spaces.XRPC do
   defp service_auth_headers(_, _), do: {:error, :invalid_auth}
 
   @doc false
-  # A lexicon `space-ref`: `at://{did}/space/{spaceType}/{skey}`, with no
+  # A lexicon `space-ref`: `at:space/{did}/{spaceType}/{skey}`, with no
   # record segments and no fragment.
+  def validate_space_ref!(space) do
+    unless space_ref?(space), do: raise(ArgumentError, "invalid space reference")
+  end
+
+  def validate_space_ref(space) do
+    if space_ref?(space), do: :ok, else: {:error, :invalid_space_ref}
+  end
+
+  defp validate_params(%{"space" => space}), do: validate_space_ref(space)
+  defp validate_params(_), do: :ok
+
   @spec space_ref?(term()) :: boolean()
   def space_ref?(value) when is_binary(value) do
     match?(

@@ -5,7 +5,7 @@ defmodule Exosphere.ATProto.Spaces.TokenTest do
   alias Exosphere.ATProto.OAuth.{JWK, JWS}
   alias Exosphere.ATProto.Spaces.Token
 
-  @space "at://did:example:space/space/app.bsky.group/test"
+  @space "at:space/did:example:space/app.bsky.group/test"
   @user "did:example:alice"
   @authority "did:example:space"
   @space_host Token.space_host_aud(@authority)
@@ -38,6 +38,21 @@ defmodule Exosphere.ATProto.Spaces.TokenTest do
 
   test "space_host_aud/1 addresses the authority's space host" do
     assert Token.space_host_aud("did:plc:abc") == "did:plc:abc#atproto_pds"
+  end
+
+  test "space subjects must be beta references", %{user: user, authority: authority} do
+    for sub <- [
+          "at://did:example:space/space/app.bsky.group/test",
+          "at://did:example:space/app.bsky.group/test",
+          @space <> "#foo",
+          @space <> "/did:example:alice/app.bsky.feed.post/1"
+        ] do
+      assert {:error, :bad_subject} =
+               Token.sign(:delegation, [iss: @user, sub: sub, aud: @space_host], user)
+
+      assert {:error, :bad_subject} =
+               Token.sign(:credential, [iss: @authority, sub: sub, key_id: @key_id], authority)
+    end
   end
 
   describe "delegation token" do
@@ -79,7 +94,7 @@ defmodule Exosphere.ATProto.Spaces.TokenTest do
                Token.verify(:delegation, delegation(user),
                  get_signing_key: key_fn(user),
                  aud: @space_host,
-                 sub: "at://did:example:space/space/app.bsky.group/other",
+                 sub: "at:space/did:example:space/app.bsky.group/other",
                  now: @now
                )
     end

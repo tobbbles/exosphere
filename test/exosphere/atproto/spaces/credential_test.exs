@@ -12,7 +12,7 @@ defmodule Exosphere.ATProto.Spaces.CredentialTest do
   @space_host "https://space-host.example.com"
   @authority "did:plc:spaceauthority"
   @user "did:plc:alice"
-  @space "at://" <> @authority <> "/space/com.example.group/default"
+  @space "at:space/" <> @authority <> "/com.example.group/default"
   @client_id "https://app.example.com/client-metadata.json"
   @now 1_800_000_000
 
@@ -121,6 +121,28 @@ defmodule Exosphere.ATProto.Spaces.CredentialTest do
       )
 
     jwt
+  end
+
+  test "clients reject alpha requests and responses for another space", ctx do
+    legacy = "at://did:plc:owner/space/com.example.group/default"
+
+    assert {:error, :invalid_space_ref} =
+             Credential.get_delegation_token(@pds, legacy, http: RecordingHTTP)
+
+    token = delegation_jwt(ctx)
+    Process.put(:get_response, {:ok, %{status: 200, headers: [], body: %{"token" => token}}})
+
+    assert {:error, :bad_subject} =
+             Credential.get_delegation_token(@pds, @space <> "2", http: RecordingHTTP)
+
+    jwt = credential_jwt(ctx, ctx.key)
+    Process.put(:post_response, {:ok, %{status: 200, headers: [], body: %{"credential" => jwt}}})
+
+    assert {:error, :bad_subject} =
+             Credential.authorize_space_sync(@space_host, @space <> "2", nil,
+               key: ctx.key,
+               http: RecordingHTTP
+             )
   end
 
   test "get_delegation_token calls the PDS OAuth-authed with the space ref", ctx do

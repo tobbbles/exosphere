@@ -86,7 +86,7 @@ defmodule Exosphere.ATProto.OAuth.JWSLowSTest do
           :delegation,
           [
             iss: "did:plc:alice",
-            sub: "at://did:plc:space/space/app.bsky.group/test",
+            sub: "at:space/did:plc:space/app.bsky.group/test",
             aud: Token.space_host_aud("did:plc:space"),
             jti: "jti-#{i}"
           ],

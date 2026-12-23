@@ -7,13 +7,9 @@ defmodule Exospace.Interop.SpacesCorpusTest do
   `test/fixtures/spaces-corpora/SOURCE.md` for provenance and how to
   regenerate.
 
-  This is the G1 gate's strongest evidence — the two implementations were
-  written independently and must agree on the exact bytes: LtHash states and
-  digests, commits and record CIDs, the `atproto-space-repo` STAR archive, the
-  token classes, and the HTTP message signature that presents a credential.
-  A failure here is either a spec-reading bug in exosphere or a reference
-  divergence from the proposal text — both are findings, never silently
-  reconciled.
+  The corpus contains alpha URIs. Test unmodified hashes and record CIDs,
+  reject old archive identities and signed space subjects, and compare
+  migrated STAR serialization against the independent spec encoder.
 
   The corpus predates the November 12 alpha, whose KEM secrets and MACs are
   incompatible with the ones recorded in `commit-mac.json`. Those recorded
@@ -29,6 +25,8 @@ defmodule Exospace.Interop.SpacesCorpusTest do
   alias Exosphere.Test.Interop
 
   defp unhex(s), do: Base.decode16!(s, case: :mixed)
+
+  alias Exosphere.ATProto.Spaces.SpecEncoder
 
   @lthash Interop.spaces_corpus("lthash.json")
   @commit_mac Interop.spaces_corpus("commit-mac.json")
@@ -102,11 +100,12 @@ defmodule Exospace.Interop.SpacesCorpusTest do
         %{"space" => space, "repo" => repo, "rev" => rev} = variant["ctx"]
 
         hash = Enum.reduce(variant["elements"], Lthash.new(), &Lthash.add(&2, &1))
+        space = Interop.beta_uri(space)
         commit = Commit.build(hash, %{space: space, repo: repo, rev: rev})
 
         assert commit == wire_commit(variant["commit"]), "#{variant["name"]}: commit diverged"
 
-        # Including the 532-byte space URI, which the covered header carries.
+        # Including the long space URI, which the covered header carries.
         {kem, headers} = mac_exchange(:commit, commit)
         assert :ok = Commit.verify(commit, %{space: space, repo: repo}, kem, headers)
       end
@@ -131,8 +130,8 @@ defmodule Exospace.Interop.SpacesCorpusTest do
         assert CID.encode(cid) == variant["cid"]
         assert CID.to_bytes(cid) == unhex(variant["cidBytes"])
 
-        {kem, headers} = mac_exchange(:record, {variant["uri"], cid})
-        assert :ok = Mac.verify_record(variant["uri"], cid, kem, headers)
+        {kem, headers} = mac_exchange(:record, {Interop.beta_uri(variant["uri"]), cid})
+        assert :ok = Mac.verify_record(Interop.beta_uri(variant["uri"]), cid, kem, headers)
       end
     end
   end
@@ -148,18 +147,22 @@ defmodule Exospace.Interop.SpacesCorpusTest do
       %{
         records: records,
         commit: commit,
-        star: Base.decode64!(@repo_star["star"]),
+        star: SpecEncoder.serialize_repo(commit, records),
         kem: kem,
         mac: headers,
-        ctx: %{space: @repo_star["ctx"]["space"], repo: @repo_star["ctx"]["repo"]}
+        ctx: %{
+          space: Interop.beta_uri(@repo_star["ctx"]["space"]),
+          repo: @repo_star["ctx"]["repo"]
+        }
       }
     end
 
-    test "serialize/2 reproduces the reference archive byte-for-byte", ctx do
+    test "rejects alpha STAR and serializes the migrated archive like the second encoder", ctx do
+      assert {:error, :invalid_commit} = Repo.read(Base.decode64!(@repo_star["star"]))
       assert Repo.serialize(ctx.commit, ctx.records) == ctx.star
     end
 
-    test "verify/4 accepts the reference archive end to end, under a November 12 MAC", ctx do
+    test "verify/4 accepts the migrated archive end to end, under a November 12 MAC", ctx do
       assert {:ok, verified} = Repo.verify(ctx.star, ctx.ctx, ctx.kem, ctx.mac)
 
       assert Enum.map(verified.records, &"#{&1.collection}/#{&1.rkey}") ==
@@ -184,7 +187,7 @@ defmodule Exospace.Interop.SpacesCorpusTest do
     test "the empty repo archive round-trips too" do
       empty = @repo_star["empty"]
       commit = wire_commit(empty["commit"])
-      star = Base.decode64!(empty["star"])
+      star = SpecEncoder.serialize_repo(commit, [])
       assert Repo.serialize(commit, []) == star
 
       {kem, headers} = mac_exchange(:commit, commit)
@@ -204,7 +207,7 @@ defmodule Exospace.Interop.SpacesCorpusTest do
   end
 
   describe "credential token classes (shape + signature, not bytes)" do
-    test "each class parses and verifies against its recorded signing key" do
+    test "alpha tokens parse structurally but only client attestations have valid beta subjects" do
       for token <- @credentials["tokens"] do
         class = token_class(token["class"])
         expected = token["expected"]
@@ -233,11 +236,17 @@ defmodule Exospace.Interop.SpacesCorpusTest do
         # Signature validity, checked just after minting (the fixture's iat).
         jwk = token["signingKey"]["jwk"]
 
-        assert {:ok, _} =
-                 Token.verify(class, token["jwt"],
-                   now: payload["iat"] + 10,
-                   get_signing_key: fn _iss, _kid, _refresh -> {:ok, jwk} end
-                 )
+        result =
+          Token.verify(class, token["jwt"],
+            now: payload["iat"] + 10,
+            get_signing_key: fn _iss, _kid, _refresh -> {:ok, jwk} end
+          )
+
+        if class == :client_attestation do
+          assert {:ok, _} = result
+        else
+          assert {:error, :bad_subject} = result
+        end
       end
     end
 
@@ -306,7 +315,9 @@ defmodule Exospace.Interop.SpacesCorpusTest do
     {kem, headers}
   end
 
-  defp wire_commit(%{} = commit), do: Map.update!(commit, "data", &unhex/1)
+  defp wire_commit(%{} = commit),
+    do: commit |> Map.update!("data", &unhex/1) |> Map.update!("space", &Interop.beta_uri/1)
+
   defp hex(bytes), do: Base.encode16(bytes, case: :lower)
 
   defp token_class("delegation"), do: :delegation

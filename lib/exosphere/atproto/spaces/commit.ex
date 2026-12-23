@@ -10,7 +10,7 @@ defmodule Exosphere.ATProto.Spaces.Commit do
   |---|---|---|
   | `ver` | integer | commit format version, `1` |
   | `repo` | DID | author of the repo |
-  | `space` | space ref | `at://authority/space/type/skey` |
+  | `space` | space ref | `at:space/authority/type/skey` |
   | `rev` | TID | commit revision |
   | `data` | bytes | `sha256` of the repo's LtHash state (32 bytes) |
 
@@ -56,6 +56,8 @@ defmodule Exosphere.ATProto.Spaces.Commit do
   """
   @spec build(Lthash.t(), %{space: String.t(), repo: String.t(), rev: String.t()}) :: t()
   def build(%Lthash{} = lthash, %{space: space, repo: repo, rev: rev}) do
+    Exosphere.ATProto.Spaces.XRPC.validate_space_ref!(space)
+
     %{
       "ver" => @version,
       "repo" => repo,

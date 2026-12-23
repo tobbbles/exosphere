@@ -25,12 +25,12 @@ defmodule Exosphere.ATProto.Spaces.Mac do
   describing what it returned, and a signature over that header under the
   requested label, with the requested parameters verbatim:
 
-      Atproto-Space-Commit: ver=1, repo="did:example:alice", space="at://...", rev="3mwcj3b6uak2f", data=:q3J0...=:
+      Atproto-Space-Commit: ver=1, repo="did:example:alice", space="at:space/...", rev="3mwcj3b6uak2f", data=:q3J0...=:
       Signature-Input: mac=("atproto-space-commit";sf);keyid="did:key:zDna...";tag="atproto-space-commit"
       Signature: mac=:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=:
       Vary: Accept-Signature
 
-      Atproto-Space-Record: uri="at://...", cid="bafyrei..."
+      Atproto-Space-Record: uri="at:space/...", cid="bafyrei..."
 
   The covered headers are Structured Field Dictionaries signed with the `sf`
   flag, so the signature base holds them re-serialized canonically: a
@@ -64,9 +64,9 @@ defmodule Exosphere.ATProto.Spaces.Mac do
   support those.
   """
 
-  alias Exosphere.ATProto.CID
+  alias Exosphere.ATProto.{AtUri, CID}
   alias Exosphere.ATProto.Identity.DID
-  alias Exosphere.ATProto.Spaces.{HttpSignature, Kem}
+  alias Exosphere.ATProto.Spaces.{HttpSignature, Kem, XRPC}
   alias Exosphere.ATProto.Spaces.StructuredFields, as: SF
 
   @commit_profile "atproto-space-commit"
@@ -238,6 +238,8 @@ defmodule Exosphere.ATProto.Spaces.Mac do
         params
       )
       when is_integer(ver) and is_binary(data) do
+    XRPC.validate_space_ref!(space)
+
     header =
       SF.serialize_dictionary([
         {"ver", {ver, []}},
@@ -259,8 +261,13 @@ defmodule Exosphere.ATProto.Spaces.Mac do
           {String.t(), String.t()}
         ]
   def record_headers(uri, cid, params) when is_binary(uri) do
+    unless record_uri?(uri), do: raise(ArgumentError, "invalid space record URI")
     header = SF.serialize_dictionary([{"uri", {uri, []}}, {"cid", {cid_string(cid), []}}])
     mac_headers(:record, header, params)
+  end
+
+  defp record_uri?(uri) do
+    match?({:ok, %AtUri{author: author, fragment: nil}} when is_binary(author), AtUri.parse(uri))
   end
 
   defp mac_headers(profile, header, %{
@@ -291,7 +298,7 @@ defmodule Exosphere.ATProto.Spaces.Mac do
   def verify_commit(%{} = commit, encapsulation, headers) do
     with {:ok, fields} <- verify_mac(:commit, encapsulation, headers) do
       matches =
-        SF.get_bare(fields, "ver") == commit["ver"] and
+        XRPC.space_ref?(commit["space"]) and SF.get_bare(fields, "ver") == commit["ver"] and
           SF.get_bare(fields, "repo") == commit["repo"] and
           SF.get_bare(fields, "space") == commit["space"] and
           SF.get_bare(fields, "rev") == commit["rev"] and
@@ -316,9 +323,10 @@ defmodule Exosphere.ATProto.Spaces.Mac do
           :ok | error()
   def verify_record(uri, cid, encapsulation, headers) when is_binary(uri) do
     with {:ok, fields} <- verify_mac(:record, encapsulation, headers) do
-      if SF.get_bare(fields, "uri") == uri and SF.get_bare(fields, "cid") == cid_string(cid),
-        do: :ok,
-        else: invalid(:record_mismatch)
+      if record_uri?(uri) and SF.get_bare(fields, "uri") == uri and
+           SF.get_bare(fields, "cid") == cid_string(cid),
+         do: :ok,
+         else: invalid(:record_mismatch)
     end
   end
 

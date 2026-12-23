@@ -9,7 +9,7 @@ defmodule Exosphere.ATProto.Spaces.SpaceAdminTest do
   alias Exosphere.ATProto.Spaces.{Managedspace, Memberspace, Policy, Space}
 
   @pds "https://pds.example.com"
-  @space "at://did:plc:owner/space/com.example.group/default"
+  @space "at:space/did:plc:owner/com.example.group/default"
   @headers [headers: [{"authorization", "Bearer tok"}]]
   @client_id "https://app.example.com/client-metadata.json"
 

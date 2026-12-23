@@ -6,7 +6,7 @@ defmodule Exosphere.ATProto.Spaces.WritesTest do
   alias Exosphere.ATProto.Spaces.Writes
 
   @pds "https://pds.example.com"
-  @space "at://did:plc:owner/space/com.example.group/default"
+  @space "at:space/did:plc:owner/com.example.group/default"
   @repo "did:plc:member"
 
   defmodule WritesHTTP do

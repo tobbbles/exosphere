@@ -221,17 +221,19 @@ defmodule Exosphere.ATProto.Spaces.Sync do
   @spec list_writers(String.t(), String.t(), credential(), keyword()) ::
           {:ok, %{repos: [writer()], cursor: String.t() | nil}} | {:error, term()}
   def list_writers(space_host, space_ref, cred, opts \\ []) do
-    params =
-      %{space: space_ref}
-      |> maybe_put("limit", Keyword.get(opts, :limit))
-      |> maybe_put("cursor", Keyword.get(opts, :cursor))
+    with :ok <- XRPC.validate_space_ref(space_ref) do
+      params =
+        %{space: space_ref}
+        |> maybe_put("limit", Keyword.get(opts, :limit))
+        |> maybe_put("cursor", Keyword.get(opts, :cursor))
 
-    url = xrpc_url(space_host, "com.atproto.space.listWriters", params)
+      url = xrpc_url(space_host, "com.atproto.space.listWriters", params)
 
-    with {:ok, %{body: body}} <- get_json(url, cred, authority(space_ref), [], opts),
-         {:ok, repos} <- decode_writers(body["repos"]),
-         {:ok, cursor} <- optional_string(body["cursor"]) do
-      {:ok, %{repos: repos, cursor: cursor}}
+      with {:ok, %{body: body}} <- get_json(url, cred, authority(space_ref), [], opts),
+           {:ok, repos} <- decode_writers(body["repos"]),
+           {:ok, cursor} <- optional_string(body["cursor"]) do
+        {:ok, %{repos: repos, cursor: cursor}}
+      end
     end
   end
 
@@ -265,20 +267,25 @@ defmodule Exosphere.ATProto.Spaces.Sync do
   @spec get_latest_commit(String.t(), String.t(), String.t(), credential(), keyword()) ::
           {:ok, Commit.t()} | {:error, term()}
   def get_latest_commit(repo_host, space_ref, repo_did, cred, opts \\ []) do
-    url =
-      xrpc_url(repo_host, "com.atproto.space.getLatestCommit", %{space: space_ref, repo: repo_did})
+    with :ok <- XRPC.validate_space_ref(space_ref) do
+      url =
+        xrpc_url(repo_host, "com.atproto.space.getLatestCommit", %{
+          space: space_ref,
+          repo: repo_did
+        })
 
-    ctx = %{space: space_ref, repo: repo_did}
+      ctx = %{space: space_ref, repo: repo_did}
 
-    with_kem(opts, fn kem_key ->
-      with {:ok, kem} <- Kem.encapsulate(kem_key),
-           {:ok, %{body: body, headers: headers}} <-
-             get_json(url, cred, repo_did, Mac.request_headers(:commit, kem.key_share), opts),
-           {:ok, commit} <- decode_commit(body["commit"]),
-           :ok <- Commit.verify(commit, ctx, kem, headers) do
-        {:ok, commit}
-      end
-    end)
+      with_kem(opts, fn kem_key ->
+        with {:ok, kem} <- Kem.encapsulate(kem_key),
+             {:ok, %{body: body, headers: headers}} <-
+               get_json(url, cred, repo_did, Mac.request_headers(:commit, kem.key_share), opts),
+             {:ok, commit} <- decode_commit(body["commit"]),
+             :ok <- Commit.verify(commit, ctx, kem, headers) do
+          {:ok, commit}
+        end
+      end)
+    end
   end
 
   @doc """
@@ -302,27 +309,29 @@ defmodule Exosphere.ATProto.Spaces.Sync do
           {:ok, %{ops: [map()], commit: Commit.t(), cursor: String.t() | nil}}
           | {:error, term()}
   def list_repo_ops(repo_host, space_ref, repo_did, cred, opts \\ []) do
-    params =
-      %{space: space_ref, repo: repo_did}
-      |> maybe_put("since", Keyword.get(opts, :since))
-      |> maybe_put("cursor", Keyword.get(opts, :cursor))
-      |> maybe_put("limit", Keyword.get(opts, :limit))
-      |> maybe_put("excludeValues", Keyword.get(opts, :exclude_values))
+    with :ok <- XRPC.validate_space_ref(space_ref) do
+      params =
+        %{space: space_ref, repo: repo_did}
+        |> maybe_put("since", Keyword.get(opts, :since))
+        |> maybe_put("cursor", Keyword.get(opts, :cursor))
+        |> maybe_put("limit", Keyword.get(opts, :limit))
+        |> maybe_put("excludeValues", Keyword.get(opts, :exclude_values))
 
-    url = xrpc_url(repo_host, "com.atproto.space.listRepoOps", params)
-    ctx = %{space: space_ref, repo: repo_did}
+      url = xrpc_url(repo_host, "com.atproto.space.listRepoOps", params)
+      ctx = %{space: space_ref, repo: repo_did}
 
-    with_kem(opts, fn kem_key ->
-      with {:ok, kem} <- Kem.encapsulate(kem_key),
-           {:ok, %{body: body, headers: headers}} <-
-             get_json(url, cred, repo_did, Mac.request_headers(:commit, kem.key_share), opts),
-           {:ok, ops} <- decode_ops(body["ops"]),
-           {:ok, commit} <- decode_commit(body["commit"]),
-           {:ok, cursor} <- optional_string(body["cursor"]),
-           :ok <- Commit.verify(commit, ctx, kem, headers) do
-        {:ok, %{ops: ops, commit: commit, cursor: cursor}}
-      end
-    end)
+      with_kem(opts, fn kem_key ->
+        with {:ok, kem} <- Kem.encapsulate(kem_key),
+             {:ok, %{body: body, headers: headers}} <-
+               get_json(url, cred, repo_did, Mac.request_headers(:commit, kem.key_share), opts),
+             {:ok, ops} <- decode_ops(body["ops"]),
+             {:ok, commit} <- decode_commit(body["commit"]),
+             {:ok, cursor} <- optional_string(body["cursor"]),
+             :ok <- Commit.verify(commit, ctx, kem, headers) do
+          {:ok, %{ops: ops, commit: commit, cursor: cursor}}
+        end
+      end)
+    end
   end
 
   @doc """
@@ -447,23 +456,25 @@ defmodule Exosphere.ATProto.Spaces.Sync do
   @spec list_records(String.t(), String.t(), String.t(), credential(), keyword()) ::
           {:ok, map()} | {:error, term()}
   def list_records(repo_host, space_ref, repo_did, cred, opts \\ []) do
-    params =
-      %{space: space_ref, repo: repo_did}
-      |> maybe_put("collection", Keyword.get(opts, :collection))
-      |> maybe_put("cursor", Keyword.get(opts, :cursor))
-      |> maybe_put("limit", Keyword.get(opts, :limit))
-      |> maybe_put("excludeValues", Keyword.get(opts, :exclude_values))
+    with :ok <- XRPC.validate_space_ref(space_ref) do
+      params =
+        %{space: space_ref, repo: repo_did}
+        |> maybe_put("collection", Keyword.get(opts, :collection))
+        |> maybe_put("cursor", Keyword.get(opts, :cursor))
+        |> maybe_put("limit", Keyword.get(opts, :limit))
+        |> maybe_put("excludeValues", Keyword.get(opts, :exclude_values))
 
-    url = xrpc_url(repo_host, "com.atproto.space.listRecords", params)
+      url = xrpc_url(repo_host, "com.atproto.space.listRecords", params)
 
-    with {:ok, %{body: body}} <- get_json(url, cred, repo_did, [], opts), do: {:ok, body}
+      with {:ok, %{body: body}} <- get_json(url, cred, repo_did, [], opts), do: {:ok, body}
+    end
   end
 
   @doc """
   A single record (`com.atproto.space.getRecord`), verified against the
   record MAC (requires `kem_key:`): the response must be the record that was
   requested (its `uri` is the space record URI
-  `at://{authority}/space/{type}/{skey}/{repo}/{collection}/{rkey}`), the
+  `at:space/{authority}/{type}/{skey}/{repo}/{collection}/{rkey}`), the
   `Atproto-Space-Record` header the MAC covers must name that URI and the
   record's CID, and the value must encode to that CID.
 
@@ -482,18 +493,20 @@ defmodule Exosphere.ATProto.Spaces.Sync do
         ) ::
           {:ok, map()} | {:error, term()}
   def get_record(repo_host, space_ref, repo_did, collection, rkey, cred, opts \\ []) do
-    params = %{space: space_ref, repo: repo_did, collection: collection, rkey: rkey}
-    url = xrpc_url(repo_host, "com.atproto.space.getRecord", params)
+    with :ok <- XRPC.validate_space_ref(space_ref) do
+      params = %{space: space_ref, repo: repo_did, collection: collection, rkey: rkey}
+      url = xrpc_url(repo_host, "com.atproto.space.getRecord", params)
 
-    with {:ok, uri} <- record_uri(space_ref, repo_did, collection, rkey) do
-      with_kem(opts, fn kem_key ->
-        with {:ok, kem} <- Kem.encapsulate(kem_key),
-             {:ok, %{body: body, headers: headers}} <-
-               get_json(url, cred, repo_did, Mac.request_headers(:record, kem.key_share), opts),
-             :ok <- verify_record(body, uri, kem, headers) do
-          {:ok, body}
-        end
-      end)
+      with {:ok, uri} <- record_uri(space_ref, repo_did, collection, rkey) do
+        with_kem(opts, fn kem_key ->
+          with {:ok, kem} <- Kem.encapsulate(kem_key),
+               {:ok, %{body: body, headers: headers}} <-
+                 get_json(url, cred, repo_did, Mac.request_headers(:record, kem.key_share), opts),
+               :ok <- verify_record(body, uri, kem, headers) do
+            {:ok, body}
+          end
+        end)
+      end
     end
   end
 
@@ -514,27 +527,29 @@ defmodule Exosphere.ATProto.Spaces.Sync do
   @spec get_repo(String.t(), String.t(), String.t(), credential(), keyword()) ::
           {:ok, SpaceRepo.verified()} | {:error, term()}
   def get_repo(repo_host, space_ref, repo_did, cred, opts \\ []) do
-    http = Keyword.get(opts, :http, HTTP)
-    url = xrpc_url(repo_host, "com.atproto.space.getRepo", %{space: space_ref, repo: repo_did})
-    ctx = %{space: space_ref, repo: repo_did}
+    with :ok <- XRPC.validate_space_ref(space_ref) do
+      http = Keyword.get(opts, :http, HTTP)
+      url = xrpc_url(repo_host, "com.atproto.space.getRepo", %{space: space_ref, repo: repo_did})
+      ctx = %{space: space_ref, repo: repo_did}
 
-    with_kem(opts, fn kem_key ->
-      with {:ok, kem} <- Kem.encapsulate(kem_key) do
-        mac_request = Mac.request_headers(:commit, kem.key_share)
+      with_kem(opts, fn kem_key ->
+        with {:ok, kem} <- Kem.encapsulate(kem_key) do
+          mac_request = Mac.request_headers(:commit, kem.key_share)
 
-        case signed_request(http, url, opts, cred, repo_did, mac_request) do
-          {:ok, %{status: 200, body: star, headers: headers}} when is_binary(star) ->
-            with :ok <- check_star_content_type(headers),
-                 do: SpaceRepo.verify(star, ctx, kem, headers)
+          case signed_request(http, url, opts, cred, repo_did, mac_request) do
+            {:ok, %{status: 200, body: star, headers: headers}} when is_binary(star) ->
+              with :ok <- check_star_content_type(headers),
+                   do: SpaceRepo.verify(star, ctx, kem, headers)
 
-          {:ok, response} ->
-            classify_error(response)
+            {:ok, response} ->
+              classify_error(response)
 
-          error ->
-            error
+            error ->
+              error
+          end
         end
-      end
-    end)
+      end)
+    end
   end
 
   # -- confirmRegistration --------------------------------------------------------
@@ -554,19 +569,21 @@ defmodule Exosphere.ATProto.Spaces.Sync do
   @spec confirm_registration(String.t(), String.t(), String.t(), keyword()) ::
           :ok | {:error, :registration_not_confirmed}
   def confirm_registration(endpoint, space_ref, token, opts \\ []) do
-    challenge = Keyword.get_lazy(opts, :challenge, &new_challenge/0)
-    body = %{"space" => space_ref, "token" => token, "challenge" => challenge}
-    opts = Keyword.put_new(opts, :timeout, @notify_timeout)
+    with :ok <- XRPC.validate_space_ref(space_ref) do
+      challenge = Keyword.get_lazy(opts, :challenge, &new_challenge/0)
+      body = %{"space" => space_ref, "token" => token, "challenge" => challenge}
+      opts = Keyword.put_new(opts, :timeout, @notify_timeout)
 
-    case XRPC.procedure(
-           endpoint,
-           "com.atproto.space.confirmRegistration",
-           body,
-           [headers: []],
-           opts
-         ) do
-      {:ok, %{"challenge" => ^challenge}} -> :ok
-      _ -> {:error, :registration_not_confirmed}
+      case XRPC.procedure(
+             endpoint,
+             "com.atproto.space.confirmRegistration",
+             body,
+             [headers: []],
+             opts
+           ) do
+        {:ok, %{"challenge" => ^challenge}} -> :ok
+        _ -> {:error, :registration_not_confirmed}
+      end
     end
   end
 
@@ -650,13 +667,15 @@ defmodule Exosphere.ATProto.Spaces.Sync do
   @spec encode_space_update(String.t(), String.t(), space_update()) ::
           {:ok, map()} | {:error, :invalid_update}
   def encode_space_update(space_ref, token, update) when is_binary(space_ref) do
-    if token?(token) do
-      case encode_entry(update) do
-        nil -> {:error, :invalid_update}
-        entry -> {:ok, %{"space" => space_ref, "token" => token, "update" => entry}}
+    with :ok <- XRPC.validate_space_ref(space_ref) do
+      if token?(token) do
+        case encode_entry(update) do
+          nil -> {:error, :invalid_update}
+          entry -> {:ok, %{"space" => space_ref, "token" => token, "update" => entry}}
+        end
+      else
+        {:error, :invalid_update}
       end
-    else
-      {:error, :invalid_update}
     end
   end
 
@@ -756,7 +775,8 @@ defmodule Exosphere.ATProto.Spaces.Sync do
         opts
       )
       when is_binary(data) do
-    with {:ok, auth} <- repo_update_auth(auth, space, repo) do
+    with :ok <- XRPC.validate_space_ref(space),
+         {:ok, auth} <- repo_update_auth(auth, space, repo) do
       body = %{
         "space" => space,
         "repo" => repo,

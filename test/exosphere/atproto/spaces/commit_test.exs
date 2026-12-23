@@ -9,7 +9,7 @@ defmodule Exosphere.ATProto.Spaces.CommitTest do
   @cid_a "bafyreidefdycgbfy3oglcb6ism3eqhyp5llsrpzxjsuac2gsy4mtrtx244"
   @cid_b "bafyreidpw4cbv6gr4ukh33z23pvvrpr3wi4gnpmi4doamlsl3sa4rgri2a"
 
-  @space "at://did:example:space/space/app.bsky.group/test"
+  @space "at:space/did:example:space/app.bsky.group/test"
   @repo "did:example:alice"
   @rev "3kbcq3p7ad422"
   @ctx %{space: @space, repo: @repo, rev: @rev}

@@ -6,7 +6,7 @@ defmodule Exosphere.ATProto.Spaces.RepoTest do
   alias Exosphere.ATProto.{CID, Crypto, Star}
   alias Exosphere.ATProto.Spaces.{Commit, Kem, Lthash, Mac, Repo}
 
-  @space "at://did:example:space/space/app.bsky.group/test"
+  @space "at:space/did:example:space/app.bsky.group/test"
   @repo "did:example:alice"
   @ctx %{space: @space, repo: @repo}
 
