@@ -46,7 +46,7 @@ defmodule Exosphere.ATProto.Spaces.SpecEncoderTest do
   # Go's crypto/hpke.
   @atproto_mac_secret "2060e0558d1b34c10086bc137f849bb79ba59fcdc30544418e35c9cd301f0d0d"
 
-  @space "at://did:example:space/space/app.bsky.group/test"
+  @space "at:space/did:example:space/app.bsky.group/test"
   @key_share "did:key:zDnaExample"
 
   describe "the spec encoder independently reproduces the corpus and the vectors" do
@@ -166,13 +166,14 @@ defmodule Exosphere.ATProto.Spaces.SpecEncoderTest do
 
     property "commit MAC: the host's headers are byte-identical, and the spec's MAC verifies" do
       check all(
-              space <- string(32..126, min_length: 1, max_length: 600),
+              skey <- string(:alphanumeric, min_length: 1, max_length: 512),
               repo <- string(:alphanumeric, min_length: 1, max_length: 64),
               rev <- string(:alphanumeric, length: 13),
               data <- binary(length: 32),
               secret <- binary(length: 32),
               label <- string(?a..?z, min_length: 1, max_length: 8)
             ) do
+        space = "at:space/did:example:space/app.bsky.group/" <> skey
         commit = %{"ver" => 1, "space" => space, "repo" => repo, "rev" => rev, "data" => data}
         params = SpecEncoder.signature_params("atproto-space-commit", @key_share)
         covered = SpecEncoder.commit_header(1, repo, space, rev, data)
@@ -209,10 +210,11 @@ defmodule Exosphere.ATProto.Spaces.SpecEncoderTest do
 
     property "record MAC: byte-identical over arbitrary URIs and values" do
       check all(
-              uri <- string(32..126, min_length: 1, max_length: 300),
+              rkey <- string(:alphanumeric, min_length: 1, max_length: 300),
               value <- map_of(string(:alphanumeric, min_length: 1, max_length: 8), json_value(1)),
               secret <- binary(length: 32)
             ) do
+        uri = @space <> "/did:example:alice/app.bsky.feed.post/" <> rkey
         cid = CID.create!(value)
         assert SpecEncoder.record_cid_bytes(value) == CID.to_bytes(cid)
         cid_string = SpecEncoder.record_cid_string(value)
@@ -263,7 +265,7 @@ defmodule Exosphere.ATProto.Spaces.SpecEncoderTest do
         commit = %{
           "ver" => 1,
           "repo" => "did:plc:author",
-          "space" => "at://did:plc:a/space/com.example.group/default",
+          "space" => "at:space/did:plc:a/com.example.group/default",
           "rev" => "3kbcq3p7ad2c2",
           "data" => data
         }

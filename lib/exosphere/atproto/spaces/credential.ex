@@ -142,21 +142,26 @@ defmodule Exosphere.ATProto.Spaces.Credential do
   @spec get_delegation_token(String.t(), String.t(), keyword()) ::
           {:ok, String.t()} | {:error, term()}
   def get_delegation_token(pds_url, space_ref, opts \\ []) do
-    http = Keyword.get(opts, :http, HTTP)
+    with :ok <- XRPC.validate_space_ref(space_ref) do
+      http = Keyword.get(opts, :http, HTTP)
 
-    url =
-      "#{String.trim_trailing(pds_url, "/")}/xrpc/#{@delegation_nsid}?space=" <>
-        URI.encode_www_form(space_ref)
+      url =
+        "#{String.trim_trailing(pds_url, "/")}/xrpc/#{@delegation_nsid}?space=" <>
+          URI.encode_www_form(space_ref)
 
-    case delegation_request(http, url, opts) do
-      {:ok, %{status: 200, body: %{"token" => token}}} when is_binary(token) ->
-        {:ok, token}
+      case delegation_request(http, url, opts) do
+        {:ok, %{status: 200, body: %{"token" => token}}} when is_binary(token) ->
+          with {:ok, parsed} <- Token.parse(:delegation, token),
+               true <- parsed.payload["sub"] == space_ref || {:error, :bad_subject} do
+            {:ok, token}
+          end
 
-      {:ok, %{status: status}} ->
-        {:error, {:http_error, status}}
+        {:ok, %{status: status}} ->
+          {:error, {:http_error, status}}
 
-      error ->
-        error
+        error ->
+          error
+      end
     end
   end
 
@@ -251,12 +256,14 @@ defmodule Exosphere.ATProto.Spaces.Credential do
     http = Keyword.get(opts, :http, HTTP)
     url = String.trim_trailing(space_host_url, "/") <> "/xrpc/" <> @authorize_nsid
 
-    with {:ok, key} <- fetch_key(opts),
+    with :ok <- XRPC.validate_space_ref(space_ref),
+         {:ok, key} <- fetch_key(opts),
          {:ok, attestation} <- client_attestation(opts),
          {:ok, notify} <- notify_opt(opts),
          body = authorize_body(space_ref, key, delegation_jwt, attestation, notify),
          {:ok, jwt, space_rev} <- post_authorize(http, url, body, opts),
          {:ok, parsed} <- Token.parse(:credential, jwt),
+         true <- parsed.payload["sub"] == space_ref || {:error, :bad_subject},
          :ok <- check_binding(parsed, key) do
       {:ok, %{credential: jwt, key: key, space_rev: space_rev}}
     end
@@ -473,7 +480,9 @@ defmodule Exosphere.ATProto.Spaces.Credential do
   @spec decode_revocation(map()) ::
           {:ok, %{space: String.t(), jtis: [String.t()]}} | {:error, term()}
   def decode_revocation(%{"space" => space, "credentials" => jtis}) when is_binary(space) do
-    with :ok <- check_jtis(jtis), do: {:ok, %{space: space, jtis: jtis}}
+    with true <- XRPC.space_ref?(space) || {:error, :invalid_revocation},
+         :ok <- check_jtis(jtis),
+         do: {:ok, %{space: space, jtis: jtis}}
   end
 
   def decode_revocation(_), do: {:error, :invalid_revocation}

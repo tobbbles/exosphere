@@ -1,6 +1,6 @@
 defmodule Exosphere.ATProto.AtUri do
   @moduledoc """
-  AT URI (`at://`) parsing and validation, covering both the public and the
+  AT URI parsing and validation, covering both the public and the
   permissioned-data ("space") grammars.
 
   AT URIs reference repositories, collections, and records, for example:
@@ -18,11 +18,11 @@ defmodule Exosphere.ATProto.AtUri do
   ## Space URIs
 
   Spaces (atproto permissioned data, proposal 0016) add a second grammar. A
-  space URI replaces the collection segment with the literal `space` marker and
+  space URI begins with the literal `at:space/` prefix and
   addresses a space, or a record inside a member's permissioned repo:
 
-      at://{spaceDid}/space/{spaceType}/{skey}
-      at://{spaceDid}/space/{spaceType}/{skey}/{authorDid}/{collection}/{rkey}
+      at:space/{spaceDid}/{spaceType}/{skey}
+      at:space/{spaceDid}/{spaceType}/{skey}/{authorDid}/{collection}/{rkey}
 
   On a space URI the `authority` field holds the *space authority* DID (a
   handle is not valid there), `space_type`, `skey` and — for the record form —
@@ -31,8 +31,7 @@ defmodule Exosphere.ATProto.AtUri do
   `skey` (a space reference) or carries `author`, `collection` and `rkey`
   together, mirroring the reference implementation's strict validator.
 
-  The two grammars are never confusable: a public collection is an NSID, which
-  always contains at least two dots, while the `space` marker contains none.
+  The public and space grammars have distinct prefixes.
   `space?/1` is the discriminator; a parsed URI always satisfies exactly one
   grammar.
 
@@ -41,7 +40,7 @@ defmodule Exosphere.ATProto.AtUri do
       iex> Exosphere.ATProto.AtUri.parse("at://alice.example.com/app.bsky.feed.post/3jwdwj2ctlk26")
       {:ok, %Exosphere.ATProto.AtUri{authority: "alice.example.com", collection: "app.bsky.feed.post", rkey: "3jwdwj2ctlk26", fragment: nil}}
 
-      iex> {:ok, uri} = Exosphere.ATProto.AtUri.parse("at://did:plc:abc/space/com.example.group/default")
+      iex> {:ok, uri} = Exosphere.ATProto.AtUri.parse("at:space/did:plc:abc/com.example.group/default")
       iex> uri.space_type
       "com.example.group"
       iex> uri.skey
@@ -55,7 +54,6 @@ defmodule Exosphere.ATProto.AtUri do
   alias Exosphere.ATProto.{NSID, RecordKey}
 
   @max_length 8192
-  @space_marker "space"
 
   @enforce_keys [:authority]
   defstruct [:authority, :collection, :rkey, :fragment, :space_type, :skey, :author]
@@ -93,14 +91,32 @@ defmodule Exosphere.ATProto.AtUri do
   @spec parse(String.t()) :: {:ok, t()} | {:error, error()}
   def parse(uri) when is_binary(uri) do
     with :ok <- check_length(uri),
-         {:ok, rest} <- strip_scheme(uri),
-         {:ok, body, fragment} <- split_fragment(rest),
-         {:ok, grammar, authority, segments} <- split_path(body) do
+         {:ok, grammar, rest} <- strip_scheme(uri),
+         {:ok, body, fragment} <- split_fragment(rest) do
+      [authority | segments] = String.split(body, "/")
       build(grammar, authority, segments, fragment)
     end
   end
 
   def parse(_), do: {:error, :invalid_at_uri}
+
+  @doc """
+  Parse a stored alpha space reference or record for offline migration.
+  Render the result with `to_string/1` to obtain the beta spelling. Never
+  translate signed subjects or accept this spelling in protocol requests.
+  """
+  @spec parse_legacy_space(String.t()) :: {:ok, t()} | {:error, error()}
+  def parse_legacy_space("at://" <> rest = uri) do
+    with :ok <- check_length(uri),
+         {:ok, body, fragment} <- split_fragment(rest) do
+      case String.split(body, "/") do
+        [authority, "space" | segments] -> build(:space, authority, segments, fragment)
+        _ -> {:error, :not_a_space_uri}
+      end
+    end
+  end
+
+  def parse_legacy_space(_), do: {:error, :not_a_space_uri}
 
   @doc """
   Validate an AT URI string (either grammar).
@@ -120,7 +136,7 @@ defmodule Exosphere.ATProto.AtUri do
   def space?(%__MODULE__{space_type: space_type}), do: space_type != nil
 
   @doc """
-  Build a space-reference URI: `at://{spaceDid}/space/{spaceType}/{skey}`.
+  Build a space-reference URI: `at:space/{spaceDid}/{spaceType}/{skey}`.
   """
   @spec make_space(String.t(), String.t(), String.t()) :: {:ok, t()} | {:error, error()}
   def make_space(space_did, space_type, skey) do
@@ -162,7 +178,7 @@ defmodule Exosphere.ATProto.AtUri do
   def space_ref(%__MODULE__{space_type: nil}), do: {:error, :not_a_space_uri}
 
   def space_ref(%__MODULE__{} = uri),
-    do: {:ok, %__MODULE__{uri | author: nil, collection: nil, rkey: nil}}
+    do: {:ok, %__MODULE__{uri | fragment: nil, author: nil, collection: nil, rkey: nil}}
 
   @doc """
   Render an `%Exosphere.ATProto.AtUri{}` struct back to its string form,
@@ -197,11 +213,11 @@ defmodule Exosphere.ATProto.AtUri do
 
       complete_record?(record) ->
         segments =
-          [uri.authority, @space_marker, space_type, skey | Enum.reject(record, &is_nil/1)]
+          [uri.authority, space_type, skey | Enum.reject(record, &is_nil/1)]
 
         segments
         |> Enum.join("/")
-        |> then(&("at://" <> &1))
+        |> then(&("at:space/" <> &1))
         |> append_fragment(uri.fragment)
 
       true ->
@@ -226,7 +242,8 @@ defmodule Exosphere.ATProto.AtUri do
   defp check_length(uri) when byte_size(uri) <= @max_length, do: :ok
   defp check_length(_), do: {:error, :too_long}
 
-  defp strip_scheme("at://" <> rest), do: {:ok, rest}
+  defp strip_scheme("at://" <> rest), do: {:ok, :public, rest}
+  defp strip_scheme("at:space/" <> rest), do: {:ok, :space, rest}
   defp strip_scheme(_), do: {:error, :invalid_scheme}
 
   # At most one '#' is allowed. A present fragment must be non-empty and contain
@@ -244,25 +261,6 @@ defmodule Exosphere.ATProto.AtUri do
       {:ok, body, fragment}
     else
       {:error, :invalid_fragment}
-    end
-  end
-
-  # The first path segment decides the grammar. A leading "space" marker can
-  # never be a public collection (NSIDs contain at least two dots), so the
-  # dispatch is unambiguous.
-  defp split_path(body) do
-    case String.split(body, "/") do
-      [authority] ->
-        {:ok, :public, authority, []}
-
-      [authority, first | rest] when first == @space_marker ->
-        {:ok, :space, authority, rest}
-
-      [authority | rest] ->
-        {:ok, :public, authority, rest}
-
-      _ ->
-        {:error, :invalid_at_uri}
     end
   end
 

@@ -21,7 +21,7 @@ defmodule Exosphere.ATProto.Spaces.SyncTest do
   @syncer "https://syncer.example.com"
   @authority "did:plc:spaceauthority"
   @author "did:plc:author"
-  @space "at://" <> @authority <> "/space/com.example.group/default"
+  @space "at:space/" <> @authority <> "/com.example.group/default"
   @now 1_800_000_000
 
   defmodule SyncHTTP do

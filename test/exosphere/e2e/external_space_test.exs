@@ -13,7 +13,7 @@ defmodule Exosphere.ExternalSpaceTest do
   when they are absent:
 
       EXOSPHERE_SPACE_PDS=https://alpha.pds.example \\
-      EXOSPHERE_SPACE_URI=at://did:plc:.../space/com.example.type/3l... \\
+      EXOSPHERE_SPACE_URI=at:space/did:plc:.../com.example.type/3l... \\
       EXOSPHERE_SPACE_TOKEN=<OAuth access token, space-scoped> \\
       mix test --only external
 

@@ -73,6 +73,8 @@ defmodule Exosphere.ATProto.Spaces.Repo do
   """
   @spec serialize(Commit.t(), [{String.t(), String.t(), map()}]) :: binary()
   def serialize(%{} = commit, records) when is_list(records) do
+    Exosphere.ATProto.Spaces.XRPC.validate_space_ref!(commit["space"])
+
     pairs =
       records
       |> Enum.map(fn {collection, rkey, record} ->

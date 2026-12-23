@@ -17,7 +17,7 @@ defmodule Exosphere.ATProto.Spaces.SpaceMetaTest do
     a = @corpus["archive"]
 
     %{
-      space: a["space"],
+      space: Interop.beta_uri(a["space"]),
       policy: a["policy"],
       policy_state: Enum.map(a["policyState"], &{&1["key"], &1["value"]}),
       writers:
@@ -32,12 +32,26 @@ defmodule Exosphere.ATProto.Spaces.SpaceMetaTest do
     }
   end
 
-  test "decodes the reference archive" do
-    assert {:ok, archive} = SpaceMeta.decode(Base.decode64!(@corpus["star"]))
+  defp beta_star do
+    archive = @corpus["archive"]
+    state = Enum.map(archive["policyState"], &{&1["key"], &1["value"]})
+    writers = Enum.map(archive["writers"], &Map.update!(&1, "data", fn d -> unhex(d) end))
+
+    Exosphere.ATProto.Spaces.SpecEncoder.serialize_space_meta(
+      Interop.beta_uri(archive["space"]),
+      archive["policy"],
+      state,
+      writers
+    )
+  end
+
+  test "rejects alpha metadata and decodes the migrated archive" do
+    assert {:error, :invalid_space_meta} = SpaceMeta.decode(Base.decode64!(@corpus["star"]))
+    assert {:ok, archive} = SpaceMeta.decode(beta_star())
     assert archive == corpus_archive()
   end
 
-  test "encodes the reference archive byte-for-byte, whatever the input order" do
+  test "encodes the migrated archive byte-for-byte, whatever the input order" do
     archive = corpus_archive()
 
     shuffled = %{
@@ -46,7 +60,7 @@ defmodule Exosphere.ATProto.Spaces.SpaceMetaTest do
         writers: Enum.reverse(archive.writers)
     }
 
-    assert SpaceMeta.encode(shuffled) == Base.decode64!(@corpus["star"])
+    assert SpaceMeta.encode(shuffled) == beta_star()
   end
 
   # November 12: exportSpaceMeta leaves removed writers out of the archive.
@@ -67,7 +81,7 @@ defmodule Exosphere.ATProto.Spaces.SpaceMetaTest do
     kept = Enum.map(archive.writers, &Map.put(&1, :removed_at, nil))
 
     assert SpaceMeta.encode(%{archive | writers: [removed, bare_removal | kept]}) ==
-             Base.decode64!(@corpus["star"])
+             beta_star()
   end
 
   describe "rejects" do
@@ -75,7 +89,7 @@ defmodule Exosphere.ATProto.Spaces.SpaceMetaTest do
       meta = %{
         "$type" => "atproto-space-meta",
         "ver" => 1,
-        "space" => @corpus["archive"]["space"]
+        "space" => Interop.beta_uri(@corpus["archive"]["space"])
       }
 
       policy = {"policy", DagCbor.encode!(%{"$type" => "com.atproto.personalspace.policy"})}

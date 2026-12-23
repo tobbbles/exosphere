@@ -23,6 +23,13 @@ entries are keyed `repoRev` rather than `rev`. `lthash.json`,
 `commit-mac.json`, `repo-star.json` and the HTTP signature in
 `credentials.json` regenerate byte-identically.
 
+## Beta addressing
+
+The following alpha coverage is historical. The original signed space subjects
+and STAR metadata now serve as rejection cases. The tests convert unsigned
+URI fields for beta MACs and compare migrated STAR bytes with the independent
+spec encoder. This corpus does not prove interoperability with a beta peer.
+
 ## Status against the November 12 alpha (`d4def6e`)
 
 exosphere now follows the November 12 alpha (bluesky-social/atproto

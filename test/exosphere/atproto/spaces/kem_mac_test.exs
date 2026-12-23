@@ -76,7 +76,7 @@ defmodule Exosphere.ATProto.Spaces.KemMacTest do
   end
 
   @key_share "did:key:zDnaExample"
-  @space "at://did:example:space/space/app.bsky.group/test"
+  @space "at:space/did:example:space/app.bsky.group/test"
   @uri @space <> "/did:example:alice/app.bsky.feed.post/1"
   @commit %{
     "ver" => 1,
