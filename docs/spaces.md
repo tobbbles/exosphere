@@ -38,7 +38,7 @@ OAuth space grants continue to match the authority, type and key separately.
 
 - **Space AT-URIs** (`AtUri`): `at:space/{authority}/{spaceType}/{skey}[/{authorDid}/{collection}/{rkey}]`
   — a tagged variant on the ordinary grammar; `space?/1` tells them apart, and the
-  two can never be confused (`space` is not a valid NSID).
+  two can never be confused (a public URI starts `at://`, a space one `at:space/`).
 - **Identity** (`Identity.Document`): the space host is the authority's
   `#atproto_pds` endpoint and credentials are signed by its `#atproto` key
   (`get_space_host_endpoint/1`, `get_space_signing_key/1,2`); each author
